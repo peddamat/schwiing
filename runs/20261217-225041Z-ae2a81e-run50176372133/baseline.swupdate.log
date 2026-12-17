@@ -1,0 +1,39 @@
+[DEBUG] : SWUPDATE running :  [read_module_settings] : No config settings found for module logcolors
+[DEBUG] : SWUPDATE running :  [read_module_settings] : No config settings found for module processes
+SWUpdate v2025.05.0-
+
+Licensed under GPLv2. See source distribution for detailed copyright notices.
+
+[TRACE] : SWUPDATE running :  [print_registered_bootloaders] : Registered bootloaders:
+[TRACE] : SWUPDATE running :  [print_registered_bootloaders] : 	uboot	loaded.
+[INFO ] : SWUPDATE running :  [main] : Using default bootloader interface: uboot
+[INFO ] : SWUPDATE running :  [lua_handlers_init] : External Lua handler(s) not found.
+[TRACE] : SWUPDATE running :  [lua_report_exception] : Lua exception:
+[TRACE] : SWUPDATE running :  [lua_report_exception] : [string "require ("swupdate_handlers")"]:1: module 'swupdate_handlers' not found:
+[TRACE] : SWUPDATE running :  [lua_report_exception] : 	no field package.preload['swupdate_handlers']
+[TRACE] : SWUPDATE running :  [lua_report_exception] : 	no file '/usr/share/lua/5.4/swupdate_handlers.lua'
+[TRACE] : SWUPDATE running :  [lua_report_exception] : 	no file '/usr/share/lua/5.4/swupdate_handlers/init.lua'
+[TRACE] : SWUPDATE running :  [lua_report_exception] : 	no file '/usr/lib/lua/5.4/swupdate_handlers.lua'
+[TRACE] : SWUPDATE running :  [lua_report_exception] : 	no file '/usr/lib/lua/5.4/swupdate_handlers/init.lua'
+[TRACE] : SWUPDATE running :  [lua_report_exception] : 	no file './swupdate_handlers.lua'
+[TRACE] : SWUPDATE running :  [lua_report_exception] : 	no file './swupdate_handlers/init.lua'
+[TRACE] : SWUPDATE running :  [lua_report_exception] : 	no file '/usr/lib/lua/5.4/swupdate_handlers.so'
+[TRACE] : SWUPDATE running :  [lua_report_exception] : 	no file '/usr/lib/lua/5.4/loadall.so'
+[TRACE] : SWUPDATE running :  [lua_report_exception] : 	no file './swupdate_handlers.so'
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : Registered session handlers:
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	none registered.
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : Registered global handlers:
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	dummy
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	executor
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	archive
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	tar
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	uboot
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	bootloader
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	raw
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	rawfile
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	shellscript
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	preinstall
+[INFO ] : SWUPDATE running :  [print_registered_handlers] : 	postinstall
+[TRACE] : SWUPDATE running :  [network_initializer] : Main loop daemon
+[TRACE] : SWUPDATE running :  [listener_create] : creating socket at /tmp/sockinstctrl
+[TRACE] : SWUPDATE running :  [listener_create] : creating socket at /tmp/swupdateprog

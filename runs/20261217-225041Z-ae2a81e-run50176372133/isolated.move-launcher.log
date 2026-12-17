@@ -1,0 +1,27 @@
+2026-12-17T22:49:55.554888: error: Couldn't initializing Sentry
+TARGET SOURCE                                                 FSTYPE OPTIONS
+/data  /dev/sda1[/var/lib/docker/volumes/move-data-vol/_data] ext4   rw,relatime,discard,journal_async_commit,nobarrier,errors=remount-ro,commit=30,data=writeback
+killall: MoveMessageDisplay: no process killed
+2026-12-17T22:49:55.654731: info: Starting MoveSentryRunProcessor
+2026-12-17T22:49:55.655761: info: Starting MoveFirmwareAutoUpdater
+2026-12-17T22:49:55.659615: error: Couldn't initializing Sentry
+2026-12-17T22:49:55.660304: error: Couldn't initializing Sentry
+2026-12-17T22:49:55.660754: info: XMOS Version: 127.127.16383
+2026-12-17T22:49:55.660790: info: PMC Version: 1.13
+2026-12-17T22:49:55.660801: info: MHC Version: 255.255
+2026-12-17T22:49:55.660808: info: Imagery Version: 255.255
+2026-12-17T22:49:55.660821: info: Serial Number: 0
+2026-12-17T22:49:55.660828: info: Board Revision: 0
+2026-12-17T22:49:55.660839: info: Looking for updates in "/opt/move/Firmware/default"
+2026-12-17T22:49:55.661114: info: Found PMC update in "/opt/move/Firmware/default/move_pmc_fw_1.13.pmc"
+2026-12-17T22:49:55.661813: info: Found XMOS update in "/opt/move/Firmware/default/move_xmos_fw_1.0.80.upgrade"
+2026-12-17T22:49:55.662139: info: Found Imagery update in "/opt/move/Firmware/default/move_imagery_1.0.bin"
+2026-12-17T22:49:55.663426: info: Found MHC update in "/opt/move/Firmware/default/move_mhc_fw_1.6.mhc"
+2026-12-17T22:49:55.663471: info: All firmware is up-to-date
+2026-12-17T22:49:55.664364: info: MoveFirmwareAutoUpdater quit with code 0
+2026-12-17T22:49:55.664439: info: Starting MoveControlModeHandler
+2026-12-17T22:49:55.668460: error: Couldn't initializing Sentry
+2026-12-17T22:49:55.668669: info: Start reading software update state
+2026-12-17T22:50:35.273798: info: Connection detected, processing old sentry runs
+SignalManager: Received signal 15
+SignalManager: Received term signal, exiting signal handler
