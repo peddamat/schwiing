@@ -1,0 +1,40 @@
+# Dockerfile.bench
+# Uses ubuntu:22.04 to match Ableton Move's Yocto rootfs glibc 2.35 ABI
+FROM --platform=linux/arm64 ubuntu:22.04 AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc libc6-dev make && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+COPY src/ ./src/
+
+# 1. Baseline build: generic flags, synchronous lifecycle, mutexes, sequential slots
+RUN gcc -O2 -shared -fPIC -DBENCH_MODE_BASELINE \
+      -o /build/libschwung_bench_baseline.so src/schwung_bench_shim.c -ldl -lpthread -lm && \
+    gcc -O2 -shared -fPIC \
+      -o /build/libtorture_baseline.so src/torture_plugin.c -lm
+
+# 2. Optimized in-process build: Cortex-A72 tuning, NEON auto-vec, LTO, FPCR FTZ,
+#    async dlopen/init, SPSC lock-free ring, 3-worker parallel slot pool
+RUN gcc -mcpu=cortex-a72 -O3 -ffast-math -fno-math-errno -flto -shared -fPIC \
+      -DBENCH_MODE_OPTIMIZED \
+      -o /build/libschwung_bench_optimized.so src/schwung_bench_shim.c -ldl -lpthread -lm && \
+    gcc -mcpu=cortex-a72 -O3 -ffast-math -fno-math-errno -flto -shared -fPIC \
+      -o /build/libtorture_optimized.so src/torture_plugin.c -lm
+
+# 3. Isolated daemon build: thin LD_PRELOAD SPI shim + out-of-process DSP daemon
+RUN gcc -mcpu=cortex-a72 -O3 -ffast-math -fno-math-errno -flto -shared -fPIC \
+      -DBENCH_MODE_ISOLATED \
+      -o /build/libschwung_bench_isolated.so src/schwung_bench_shim.c -ldl -lpthread -lm && \
+    gcc -mcpu=cortex-a72 -O3 -ffast-math -fno-math-errno -flto \
+      -o /build/schwung-dsp-daemon src/schwung_dsp_daemon.c -ldl -lpthread -lm
+
+# Layer onto Move's extracted Yocto rootfs + ableton-move-lab emulator
+FROM --platform=linux/arm64 move-rootfs:latest
+
+COPY --from=builder /build/libschwung_bench_*.so /opt/bench/
+COPY --from=builder /build/libtorture_*.so /opt/bench/
+COPY --from=builder /build/schwung-dsp-daemon /opt/bench/
+COPY scripts/ /opt/bench/scripts/
+RUN chmod +x /opt/bench/schwung-dsp-daemon /opt/bench/scripts/*.sh

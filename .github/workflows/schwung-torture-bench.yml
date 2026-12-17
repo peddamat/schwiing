@@ -1,0 +1,159 @@
+name: Schwung Move Torture Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      results_branch:
+        description: "Branch to commit benchmark CSVs and Markdown report"
+        required: true
+        default: "bench-results"
+        type: string
+      modes:
+        description: "Comma-separated modes to run (baseline,optimized,isolated)"
+        required: true
+        default: "baseline,optimized,isolated"
+        type: string
+      stage_seconds:
+        description: "Duration in seconds for each torture stage"
+        required: true
+        default: "10"
+        type: string
+      runner_label:
+        description: "GitHub-hosted ARM64 runner label"
+        required: true
+        default: "ubuntu-24.04-arm"
+        type: choice
+        options:
+          - ubuntu-24.04-arm
+          - ubuntu-22.04-arm
+      move_image_url:
+        description: "Optional override URL for Move-Image-*.img(.zip/.gz/.xz); defaults to secrets.MOVE_IMAGE_URL"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: schwung-torture-bench
+  cancel-in-progress: false
+
+jobs:
+  torture-bench:
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Reclaim runner disk space (14 GB SSD budget)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift || true
+          df -h
+
+      - name: Download Ableton Move recovery image
+        env:
+          IMG_URL: ${{ inputs.move_image_url || secrets.MOVE_IMAGE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${IMG_URL}" ]; then
+            echo "::error::Set repository secret MOVE_IMAGE_URL or pass move_image_url input."
+            exit 1
+          fi
+
+          mkdir -p /tmp/move-img
+          curl -fSL --retry 3 -o /tmp/move-img/download "${IMG_URL}"
+
+          FILE_TYPE="$(file -b /tmp/move-img/download)"
+          echo "Downloaded file type: ${FILE_TYPE}"
+          case "${FILE_TYPE}" in
+            *Zip*)
+              unzip -o /tmp/move-img/download -d /tmp/move-img/unpacked
+              rm -f /tmp/move-img/download
+              IMG_FILE="$(find /tmp/move-img/unpacked -type f -name '*.img' | head -n 1)"
+              mv "${IMG_FILE}" /tmp/move-img/move-recovery.img
+              rm -rf /tmp/move-img/unpacked
+              ;;
+            *gzip*)
+              mv /tmp/move-img/download /tmp/move-img/move-recovery.img.gz
+              gunzip -f /tmp/move-img/move-recovery.img.gz
+              ;;
+            *XZ*)
+              mv /tmp/move-img/download /tmp/move-img/move-recovery.img.xz
+              unxz -f /tmp/move-img/move-recovery.img.xz
+              ;;
+            *)
+              mv /tmp/move-img/download /tmp/move-img/move-recovery.img
+              ;;
+          esac
+          ls -lh /tmp/move-img/move-recovery.img
+
+      - name: Build recovery container and benchmark shims
+        run: |
+          set -euo pipefail
+          chmod +x ./build-env.sh ./scripts/*.sh
+          ./build-env.sh /tmp/move-img/move-recovery.img
+          # Immediately free the raw recovery image & builder cache to save SSD space
+          rm -rf /tmp/move-img
+          docker builder prune -af
+          df -h
+
+      - name: Run 5-stage torture suite
+        env:
+          SCHWUNG_MODES: ${{ inputs.modes }}
+          STAGE_SECS: ${{ inputs.stage_seconds }}
+        run: |
+          set -euo pipefail
+          ./scripts/torture-test.sh
+          cat ./bench-results/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results as workflow artifact (backup)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: schwung-bench-results-${{ github.run_id }}
+          path: bench-results/
+          if-no-files-found: warn
+
+      - name: Commit and push results to results branch
+        if: always()
+        env:
+          RESULTS_BRANCH: ${{ inputs.results_branch }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ ! -d bench-results ] || [ -z "$(ls -A bench-results)" ]; then
+            echo "No results directory generated; skipping push."
+            exit 0
+          fi
+
+          RUN_STAMP="$(date -u +%Y%m%d-%H%M%SZ)"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          RUN_DIR="runs/${RUN_STAMP}-${SHORT_SHA}-run${GITHUB_RUN_ID}"
+
+          rm -rf /tmp/results-repo
+          if git ls-remote --exit-code --heads "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${RESULTS_BRANCH}" >/dev/null 2>&1; then
+            git clone --depth 1 --branch "${RESULTS_BRANCH}" \
+              "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+              /tmp/results-repo
+          else
+            mkdir -p /tmp/results-repo
+            git -C /tmp/results-repo init -b "${RESULTS_BRANCH}"
+            git -C /tmp/results-repo remote add origin \
+              "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+
+          mkdir -p "/tmp/results-repo/${RUN_DIR}"
+          cp -r bench-results/* "/tmp/results-repo/${RUN_DIR}/"
+          if [ -f bench-results/REPORT.md ]; then
+            cp bench-results/REPORT.md /tmp/results-repo/LATEST_REPORT.md
+          fi
+
+          cd /tmp/results-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "bench: Schwung torture results (${RUN_STAMP}, ${SHORT_SHA}, run #${GITHUB_RUN_NUMBER})"
+          git push origin "HEAD:refs/heads/${RESULTS_BRANCH}"
