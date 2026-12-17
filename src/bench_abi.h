@@ -48,11 +48,20 @@ static inline void enable_aarch64_ftz(void) {
 
 /* Cross-process futex helpers (NOT _PRIVATE, required across /dev/shm) */
 static inline int futex_wait_shared(_Atomic uint32_t *uaddr, uint32_t val, const struct timespec *ts) {
-    return (int)syscall(SYS_futex, (uint32_t *)uaddr, FUTEX_WAIT, val, ts, NULL, 0);
+    return (int)syscall(SYS_futex, (long)uaddr, (long)FUTEX_WAIT, (long)val, (long)ts, (long)0, (long)0);
 }
 
 static inline int futex_wake_shared(_Atomic uint32_t *uaddr, int count) {
-    return (int)syscall(SYS_futex, (uint32_t *)uaddr, FUTEX_WAKE, count, NULL, NULL, 0);
+    return (int)syscall(SYS_futex, (long)uaddr, (long)FUTEX_WAKE, (long)count, (long)0, (long)0, (long)0);
+}
+
+/* Intra-process futex helpers (for RT parallel DSP worker pools) */
+static inline int futex_wait_private(_Atomic uint32_t *uaddr, uint32_t val, const struct timespec *ts) {
+    return (int)syscall(SYS_futex, (long)uaddr, (long)FUTEX_WAIT_PRIVATE, (long)val, (long)ts, (long)0, (long)0);
+}
+
+static inline int futex_wake_private(_Atomic uint32_t *uaddr, int count) {
+    return (int)syscall(SYS_futex, (long)uaddr, (long)FUTEX_WAKE_PRIVATE, (long)count, (long)0, (long)0, (long)0);
 }
 
 /* Lock-free SPSC ring buffer (replaces audio-thread mutexes for TTS/state queues) */

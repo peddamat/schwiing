@@ -107,7 +107,13 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/torture-test.sh
-          cat ./bench-results/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish Markdown report to Job Summary
+        if: always()
+        run: |
+          if [ -f ./bench-results/REPORT.md ]; then
+            cat ./bench-results/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload results as workflow artifact (backup)
         if: always()
@@ -118,7 +124,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Commit and push results to results branch
-        if: always()
+        if: success()
         env:
           RESULTS_BRANCH: ${{ inputs.results_branch }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

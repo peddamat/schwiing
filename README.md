@@ -13,14 +13,14 @@ Ableton Move's stock `aarch64` binary (`/opt/move/Move.nocap`) multiplexes stere
 Using [`simoianni/ableton-move-lab`](https://github.com/simoianni/ableton-move-lab) to extract Move's Yocto rootfs and emulate the XMOS SPI handshake, this harness chains two `LD_PRELOAD` libraries in front of the unmodified Move binary:
 
 ```text
-/opt/move/Move.nocap (Unmodified Ableton Move Firmware)
-        │  open / open64 / openat / mmap / ioctl (/dev/ablspi*)
+/emulator/Move.nocap (Unmodified Ableton Move Firmware copy, caps stripped)
+        │  open / open64 / openat / openat64 / mmap / ioctl / syscall (/dev/ablspi*)
         ▼
 /opt/bench/libschwung_bench_<mode>.so   ◄── Measures callback time (CLOCK_MONOTONIC)
         │  (baseline | optimized | isolated)  Logs CSV telemetry & xruns (>900 µs)
         │  RTLD_NEXT
         ▼
-/opt/emulator/libablspi_shim.so         ◄── Emulates XMOS coprocessor @ 44.1 kHz / 128f
+/emulator/libablspi_shim.so             ◄── Emulates XMOS coprocessor @ 44.1 kHz / 128f
 ```
 
 ### Three Benchmarked Modes
@@ -184,7 +184,7 @@ Or open **Actions → Schwung Move Torture Benchmark → Run workflow** in the G
 
 * **Docker vs. Physical Move CM4:** Containerized ARM64 hosts (Neoverse N2 or Apple Silicon) have higher single-core IPC than Move's Raspberry Pi Compute Module 4 (Cortex-A72) and do not run Move's `5.15.92-rt57-v8` `PREEMPT_RT` kernel or real PCIe Wi-Fi/USB IRQs. Absolute `dt_us` numbers are faster in Docker, so evaluate relative speedup ratios, elimination of multi-millisecond spikes, and `SIGSEGV` survival rather than treating Docker µs totals as raw CM4 headroom.
 * **Real Hardware Hooks in `scripts/os-tune.sh`:** The `cpufreq` (`performance` governor) and `/proc/irq/*/smp_affinity` (pinning `iwlwifi`, `xhci`, and `dwc2` IRQs to Core 3 via bitmask `8`) blocks are safe no-ops in Docker and activate automatically if you run `os-tune.sh` over SSH on a physical Ableton Move.
-* **Upstream `ableton-move-lab` Path Alignment:** If a readiness timeout warning appears or `*.csv` has `0` samples, inspect `bench-results/<mode>.move.log` and `ableton-move-lab/container/entrypoint.sh` to verify that `libablspi_shim.so`, `server.mjs`, and `Move.nocap` match the paths referenced in `scripts/torture-test.sh` (`/opt/emulator/libablspi_shim.so`, `/opt/emulator/server.mjs`, `/opt/move/Move.nocap`).
+* **Upstream `ableton-move-lab` Path Alignment:** If a readiness timeout warning appears or `*.csv` has `0` samples, inspect `bench-results/<mode>.{boot,move,move-launcher,swupdate}.log` and `ableton-move-lab/container/entrypoint.sh` to verify that `libablspi_shim.so`, `server.mjs`, and `Move.nocap` match the paths referenced in `scripts/torture-test.sh` (`/emulator/libablspi_shim.so`, `/data/emulator-gui/server.mjs`, `/emulator/Move.nocap`) and that `move-data-vol` is mounted at `/data`.
 
 ---
 

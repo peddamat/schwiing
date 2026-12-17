@@ -10,12 +10,21 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 
+#define SPI_CMD_TRANSFER 0x0aU
+
 /* Real/next libc or emulator symbols */
 static int   (*real_open)(const char *, int, ...) = NULL;
 static int   (*real_open64)(const char *, int, ...) = NULL;
 static int   (*real_openat)(int, const char *, int, ...) = NULL;
+static int   (*real_openat64)(int, const char *, int, ...) = NULL;
+static int   (*real___open_2)(const char *, int) = NULL;
+static int   (*real___open64_2)(const char *, int) = NULL;
+static int   (*real___openat_2)(int, const char *, int) = NULL;
+static int   (*real___openat64_2)(int, const char *, int) = NULL;
+static int   (*real_close)(int) = NULL;
 static void *(*real_mmap)(void *, size_t, int, int, int, off_t) = NULL;
 static int   (*real_ioctl)(int, unsigned long, ...) = NULL;
+static long  (*real_syscall)(long, ...) = NULL;
 
 static int      g_spi_fd = -1;
 static uint8_t *g_hw_buf = NULL;
@@ -27,6 +36,7 @@ static FILE *g_csv = NULL;
 static uint64_t g_cycle = 0;
 static uint64_t g_last_ctrl_ns = 0;
 static uint32_t g_flags = 0;
+static uint32_t g_prev_flags = 0xFFFFFFFFu;
 static uint32_t g_reload_counter = 0;
 
 /* Shared slot state */
@@ -48,36 +58,44 @@ static _Atomic int g_reload_req = 0;
 static spsc_ring_t g_tts_ring;
 static const char *PLUGIN_SO = "/opt/bench/libtorture_optimized.so";
 
-/* 3-worker parallel pool for Slots 1..3 (audio thread runs Slot 0) */
+/* 3-worker futex-backed parallel pool for Slots 1..3 (audio thread runs Slot 0) */
 typedef struct {
     int slot_idx;
     float out_lr[MOVE_SAMPLES];
-    _Atomic uint32_t go_seq;
-    _Atomic uint32_t done_seq;
 } worker_slot_t;
 static worker_slot_t g_workers[NUM_CHAIN_SLOTS];
+static _Atomic uint32_t g_work_seq = 0;
+static _Atomic uint32_t g_work_done = 0;
+static _Atomic uint32_t g_work_flags = 0;
 
 #elif defined(BENCH_MODE_ISOLATED)
 static shm_ipc_t *g_ipc = NULL;
 #endif
 
 static void resolve_syms(void) {
-    if (!real_open)   real_open   = dlsym(RTLD_NEXT, "open");
-    if (!real_open64) real_open64 = dlsym(RTLD_NEXT, "open64");
-    if (!real_openat) real_openat = dlsym(RTLD_NEXT, "openat");
-    if (!real_mmap)   real_mmap   = dlsym(RTLD_NEXT, "mmap");
-    if (!real_ioctl)  real_ioctl  = dlsym(RTLD_NEXT, "ioctl");
+    if (!real_open)         real_open         = dlsym(RTLD_NEXT, "open");
+    if (!real_open64)       real_open64       = dlsym(RTLD_NEXT, "open64");
+    if (!real_openat)       real_openat       = dlsym(RTLD_NEXT, "openat");
+    if (!real_openat64)     real_openat64     = dlsym(RTLD_NEXT, "openat64");
+    if (!real___open_2)     real___open_2     = dlsym(RTLD_NEXT, "__open_2");
+    if (!real___open64_2)   real___open64_2   = dlsym(RTLD_NEXT, "__open64_2");
+    if (!real___openat_2)   real___openat_2   = dlsym(RTLD_NEXT, "__openat_2");
+    if (!real___openat64_2) real___openat64_2 = dlsym(RTLD_NEXT, "__openat64_2");
+    if (!real_close)        real_close        = dlsym(RTLD_NEXT, "close");
+    if (!real_mmap)         real_mmap         = dlsym(RTLD_NEXT, "mmap");
+    if (!real_ioctl)        real_ioctl        = dlsym(RTLD_NEXT, "ioctl");
+    if (!real_syscall)      real_syscall      = dlsym(RTLD_NEXT, "syscall");
 }
 
 static uint32_t poll_ctrl_flags(uint64_t t_ns) {
     /* Poll control file every 50 ms (off hot path via cached timestamp) */
-    if (t_ns - g_last_ctrl_ns < 50000000ULL) return g_flags;
+    if (g_last_ctrl_ns != 0 && (t_ns - g_last_ctrl_ns < 50000000ULL)) return g_flags;
     g_last_ctrl_ns = t_ns;
     int fd = real_open(CTRL_FILE, O_RDONLY | O_NONBLOCK);
     if (fd >= 0) {
         char buf[32] = {0};
         ssize_t n = read(fd, buf, sizeof(buf) - 1);
-        close(fd);
+        real_close(fd);
         if (n > 0) g_flags = (uint32_t)strtoul(buf, NULL, 0);
     }
     return g_flags;
@@ -86,9 +104,16 @@ static uint32_t poll_ctrl_flags(uint64_t t_ns) {
 #if defined(BENCH_MODE_BASELINE) || defined(BENCH_MODE_OPTIMIZED)
 static slot_handle_t *load_slot_sync(int slot_id, int slow_ms) {
     void *h = dlopen(PLUGIN_SO, RTLD_NOW | RTLD_LOCAL);
-    if (!h) return NULL;
+    if (!h) {
+        fprintf(stderr, "[schwung-bench] dlopen(%s) failed: %s\n", PLUGIN_SO, dlerror());
+        return NULL;
+    }
     plugin_entry_fn init = (plugin_entry_fn)dlsym(h, "schwung_plugin_init");
-    if (!init) { dlclose(h); return NULL; }
+    if (!init) {
+        fprintf(stderr, "[schwung-bench] dlsym(schwung_plugin_init) failed: %s\n", dlerror());
+        dlclose(h);
+        return NULL;
+    }
     const bench_plugin_api_t *api = init();
     void *inst = api->create_instance(slot_id, slow_ms);
     slot_handle_t *sh = malloc(sizeof(*sh));
@@ -138,8 +163,8 @@ static void *async_loader_thread(void *arg) {
         if (atomic_exchange(&g_reload_req, 0)) {
             slot_handle_t *fresh = load_slot_sync(0, 12);
             slot_handle_t *old = atomic_exchange_explicit(&g_slots[0], fresh, memory_order_acq_rel);
-            /* Brief grace period (1 audio period) before freeing retired slot */
-            usleep(4000);
+            /* Grace period (>3 audio periods) before freeing retired slot */
+            usleep(10000);
             unload_slot_sync(old);
         }
         usleep(2000);
@@ -147,25 +172,27 @@ static void *async_loader_thread(void *arg) {
     return NULL;
 }
 
-/* Parallel DSP worker for Slots 1..3 */
+/* Parallel DSP worker for Slots 1..3 (sleeps on private futex between blocks) */
 static void *dsp_worker_fn(void *arg) {
     worker_slot_t *w = (worker_slot_t *)arg;
     enable_aarch64_ftz();
     uint32_t seen = 0;
     while (1) {
         uint32_t seq;
-        while ((seq = atomic_load_explicit(&w->go_seq, memory_order_acquire)) == seen) {
-            /* Short spin for sub-microsecond wakeup; falls back cleanly under contention */
-            __asm__ __volatile__("yield");
+        while ((seq = atomic_load_explicit(&g_work_seq, memory_order_acquire)) == seen) {
+            futex_wait_private(&g_work_seq, seen, NULL);
         }
         seen = seq;
+        uint32_t fl = atomic_load_explicit(&g_work_flags, memory_order_relaxed);
         slot_handle_t *sh = atomic_load_explicit(&g_slots[w->slot_idx], memory_order_acquire);
         if (sh && sh->api && sh->inst) {
-            sh->api->process_block(sh->inst, w->out_lr, MOVE_FRAMES, g_flags);
+            sh->api->process_block(sh->inst, w->out_lr, MOVE_FRAMES, fl);
         } else {
             memset(w->out_lr, 0, sizeof(w->out_lr));
         }
-        atomic_store_explicit(&w->done_seq, seq, memory_order_release);
+        if (atomic_fetch_add_explicit(&g_work_done, 1, memory_order_release) + 1 == (NUM_CHAIN_SLOTS - 1)) {
+            futex_wake_private(&g_work_done, 1);
+        }
     }
     return NULL;
 }
@@ -177,10 +204,13 @@ static void init_bench_engine(void) {
     initialized = 1;
 
     const char *csv_path = getenv("SCHWUNG_METRICS_CSV");
-    g_csv = fopen(csv_path ? csv_path : "/tmp/schwung_metrics.csv", "w");
+    const char *target = csv_path ? csv_path : "/tmp/schwung_metrics.csv";
+    g_csv = fopen(target, "w");
     if (g_csv) {
         fprintf(g_csv, "cycle,flags,dt_us,xrun,daemon_restarts\n");
         fflush(g_csv);
+    } else {
+        fprintf(stderr, "[schwung-bench] fopen(%s) failed: %s\n", target, strerror(errno));
     }
 
     pthread_t bg;
@@ -194,8 +224,6 @@ static void init_bench_engine(void) {
     for (int i = 0; i < NUM_CHAIN_SLOTS; i++) {
         atomic_store(&g_slots[i], load_slot_sync(i, 0));
         g_workers[i].slot_idx = i;
-        atomic_store(&g_workers[i].go_seq, 0);
-        atomic_store(&g_workers[i].done_seq, 0);
         if (i > 0) {
             pthread_t wt;
             pthread_create(&wt, NULL, dsp_worker_fn, &g_workers[i]);
@@ -211,8 +239,15 @@ static void init_bench_engine(void) {
 #elif defined(BENCH_MODE_ISOLATED)
     int fd = shm_open(SHM_NAME, O_RDWR, 0666);
     if (fd >= 0) {
-        g_ipc = mmap(NULL, sizeof(shm_ipc_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-        close(fd);
+        void *p = real_mmap(NULL, sizeof(shm_ipc_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        real_close(fd);
+        if (p != MAP_FAILED) {
+            g_ipc = (shm_ipc_t *)p;
+        } else {
+            fprintf(stderr, "[schwung-bench] mmap(%s) failed: %s\n", SHM_NAME, strerror(errno));
+        }
+    } else {
+        fprintf(stderr, "[schwung-bench] shm_open(%s) failed: %s\n", SHM_NAME, strerror(errno));
     }
 #endif
 }
@@ -232,8 +267,9 @@ static void run_pre_transfer_hook(void) {
     uint32_t flags = poll_ctrl_flags(t0);
     uint32_t restarts = 0;
 
-    /* Copy Move's shadow TX slice (OLED + LEDs + 512B Audio OUT) to hardware buffer */
-    memcpy(g_hw_buf, g_shadow_buf, 1024);
+    /* Copy Move's shadow TX slice (MIDI/OLED + 512B Audio OUT, 0x000..0x7FF) to hardware buffer */
+    size_t tx_len = g_buf_len < 2048 ? g_buf_len : 2048;
+    memcpy(g_hw_buf, g_shadow_buf, tx_len);
     int16_t *audio_out = (int16_t *)(g_hw_buf + MOVE_SPI_AUDIO_OFF);
 
 #if defined(BENCH_MODE_BASELINE)
@@ -267,20 +303,25 @@ static void run_pre_transfer_hook(void) {
     while (spsc_pop(&g_tts_ring, &msg)) { (void)msg; }
 
     /* Kick Slots 1..3 on parallel worker threads while RT thread runs Slot 0 */
-    uint32_t seq = (uint32_t)(g_cycle + 1);
-    for (int i = 1; i < NUM_CHAIN_SLOTS; i++) {
-        atomic_store_explicit(&g_workers[i].go_seq, seq, memory_order_release);
-    }
+    atomic_store_explicit(&g_work_flags, flags, memory_order_relaxed);
+    atomic_store_explicit(&g_work_done, 0, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_work_seq, 1, memory_order_release);
+    futex_wake_private(&g_work_seq, NUM_CHAIN_SLOTS - 1);
+
     slot_handle_t *s0 = atomic_load_explicit(&g_slots[0], memory_order_acquire);
     if (s0 && s0->api && s0->inst) {
         s0->api->process_block(s0->inst, g_workers[0].out_lr, MOVE_FRAMES, flags);
     } else {
         memset(g_workers[0].out_lr, 0, sizeof(g_workers[0].out_lr));
     }
-    /* Join workers */
-    for (int i = 1; i < NUM_CHAIN_SLOTS; i++) {
-        while (atomic_load_explicit(&g_workers[i].done_seq, memory_order_acquire) != seq) {
+    /* Join workers: brief spin, then futex sleep if a worker is still running */
+    uint32_t done;
+    int spins = 0;
+    while ((done = atomic_load_explicit(&g_work_done, memory_order_acquire)) < (NUM_CHAIN_SLOTS - 1)) {
+        if (++spins < 200) {
             __asm__ __volatile__("yield");
+        } else {
+            futex_wait_private(&g_work_done, done, NULL);
         }
     }
     float mix[MOVE_SAMPLES];
@@ -316,11 +357,13 @@ static void run_pre_transfer_hook(void) {
 
     uint64_t dt_us = (now_ns() - t0) / 1000ULL;
     g_cycle++;
-    if (g_csv && (dt_us > 900 || (g_cycle % 10 == 0))) {
+    int stage_changed = (flags != g_prev_flags);
+    g_prev_flags = flags;
+    if (g_csv && (g_cycle == 1 || stage_changed || dt_us > 900 || (g_cycle % 10 == 0))) {
         fprintf(g_csv, "%llu,%u,%llu,%d,%u\n",
                 (unsigned long long)g_cycle, flags,
                 (unsigned long long)dt_us, dt_us > 900 ? 1 : 0, restarts);
-        if (g_cycle % 100 == 0 || dt_us > 900) fflush(g_csv);
+        if (g_cycle == 1 || stage_changed || g_cycle % 100 == 0 || dt_us > 900) fflush(g_csv);
     }
 }
 
@@ -329,10 +372,28 @@ static int is_spi_path(const char *path) {
     return path && strstr(path, "ablspi") != NULL;
 }
 
+static int is_spi_fd(int fd) {
+    if (fd < 0) return 0;
+    if (fd == g_spi_fd) return 1;
+    if (g_spi_fd >= 0) return 0;
+    char proc_path[64];
+    char target[256];
+    snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", fd);
+    ssize_t len = readlink(proc_path, target, sizeof(target) - 1);
+    if (len > 0) {
+        target[len] = '\0';
+        if (strstr(target, "ablspi") != NULL) {
+            g_spi_fd = fd;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int open(const char *path, int flags, ...) {
     resolve_syms();
     mode_t mode = 0;
-    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = (mode_t)va_arg(ap, int); va_end(ap); }
     int fd = (flags & O_CREAT) ? real_open(path, flags, mode) : real_open(path, flags);
     if (fd >= 0 && is_spi_path(path)) g_spi_fd = fd;
     return fd;
@@ -341,8 +402,22 @@ int open(const char *path, int flags, ...) {
 int open64(const char *path, int flags, ...) {
     resolve_syms();
     mode_t mode = 0;
-    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = (mode_t)va_arg(ap, int); va_end(ap); }
     int fd = (flags & O_CREAT) ? real_open64(path, flags, mode) : real_open64(path, flags);
+    if (fd >= 0 && is_spi_path(path)) g_spi_fd = fd;
+    return fd;
+}
+
+int __open_2(const char *path, int flags) {
+    resolve_syms();
+    int fd = real___open_2 ? real___open_2(path, flags) : real_open(path, flags);
+    if (fd >= 0 && is_spi_path(path)) g_spi_fd = fd;
+    return fd;
+}
+
+int __open64_2(const char *path, int flags) {
+    resolve_syms();
+    int fd = real___open64_2 ? real___open64_2(path, flags) : real_open64(path, flags);
     if (fd >= 0 && is_spi_path(path)) g_spi_fd = fd;
     return fd;
 }
@@ -350,16 +425,45 @@ int open64(const char *path, int flags, ...) {
 int openat(int dirfd, const char *path, int flags, ...) {
     resolve_syms();
     mode_t mode = 0;
-    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = (mode_t)va_arg(ap, int); va_end(ap); }
     int fd = (flags & O_CREAT) ? real_openat(dirfd, path, flags, mode) : real_openat(dirfd, path, flags);
     if (fd >= 0 && is_spi_path(path)) g_spi_fd = fd;
     return fd;
 }
 
+int openat64(int dirfd, const char *path, int flags, ...) {
+    resolve_syms();
+    mode_t mode = 0;
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = (mode_t)va_arg(ap, int); va_end(ap); }
+    int fd = (flags & O_CREAT) ? real_openat64(dirfd, path, flags, mode) : real_openat64(dirfd, path, flags);
+    if (fd >= 0 && is_spi_path(path)) g_spi_fd = fd;
+    return fd;
+}
+
+int __openat_2(int dirfd, const char *path, int flags) {
+    resolve_syms();
+    int fd = real___openat_2 ? real___openat_2(dirfd, path, flags) : real_openat(dirfd, path, flags);
+    if (fd >= 0 && is_spi_path(path)) g_spi_fd = fd;
+    return fd;
+}
+
+int __openat64_2(int dirfd, const char *path, int flags) {
+    resolve_syms();
+    int fd = real___openat64_2 ? real___openat64_2(dirfd, path, flags) : real_openat64(dirfd, path, flags);
+    if (fd >= 0 && is_spi_path(path)) g_spi_fd = fd;
+    return fd;
+}
+
+int close(int fd) {
+    resolve_syms();
+    if (fd >= 0 && fd == g_spi_fd) g_spi_fd = -1;
+    return real_close(fd);
+}
+
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
     resolve_syms();
     void *p = real_mmap(addr, len, prot, flags, fd, off);
-    if (fd >= 0 && fd == g_spi_fd && p != MAP_FAILED && len >= 4096) {
+    if (fd >= 0 && is_spi_fd(fd) && p != MAP_FAILED && len >= 4096) {
         g_hw_buf = (uint8_t *)p;
         g_buf_len = len;
         g_shadow_buf = calloc(1, len);
@@ -374,12 +478,57 @@ int ioctl(int fd, unsigned long req, ...) {
     void *arg = va_arg(ap, void *);
     va_end(ap);
 
-    if (fd >= 0 && fd == g_spi_fd && g_hw_buf && g_shadow_buf) {
+    if (fd >= 0 && is_spi_fd(fd) && g_hw_buf && g_shadow_buf && ((req & 0xffU) == SPI_CMD_TRANSFER)) {
         run_pre_transfer_hook();
         int rc = real_ioctl(fd, req, arg);
         /* Post-transfer: scoped RX copy (MIDI IN + status at Offset 2048..4095) */
-        memcpy(g_shadow_buf + 2048, g_hw_buf + 2048, g_buf_len - 2048);
+        if (g_buf_len > 2048) {
+            memcpy(g_shadow_buf + 2048, g_hw_buf + 2048, g_buf_len - 2048);
+        }
         return rc;
     }
     return real_ioctl(fd, req, arg);
+}
+
+long syscall(long number, ...) {
+    resolve_syms();
+    va_list ap;
+    va_start(ap, number);
+    long a1 = va_arg(ap, long);
+    long a2 = va_arg(ap, long);
+    long a3 = va_arg(ap, long);
+    long a4 = va_arg(ap, long);
+    long a5 = va_arg(ap, long);
+    long a6 = va_arg(ap, long);
+    va_end(ap);
+
+#ifdef SYS_ioctl
+    if (number == SYS_ioctl) {
+        int fd = (int)a1;
+        unsigned long req = (unsigned long)a2;
+        if (fd >= 0 && is_spi_fd(fd) && g_hw_buf && g_shadow_buf && ((req & 0xffU) == SPI_CMD_TRANSFER)) {
+            run_pre_transfer_hook();
+            long rc = real_syscall(number, a1, a2, a3, a4, a5, a6);
+            if (g_buf_len > 2048) {
+                memcpy(g_shadow_buf + 2048, g_hw_buf + 2048, g_buf_len - 2048);
+            }
+            return rc;
+        }
+    }
+#endif
+
+    long rc = real_syscall(number, a1, a2, a3, a4, a5, a6);
+
+#ifdef SYS_openat
+    if (number == SYS_openat && rc >= 0 && is_spi_path((const char *)a2)) {
+        g_spi_fd = (int)rc;
+    }
+#endif
+#ifdef SYS_open
+    if (number == SYS_open && rc >= 0 && is_spi_path((const char *)a1)) {
+        g_spi_fd = (int)rc;
+    }
+#endif
+
+    return rc;
 }
