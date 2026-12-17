@@ -1,0 +1,60 @@
+2026-12-17T23:00:23.168079: warning: Failed to read FeatureFlags file: Feature flags file does not exist
+2026-12-17T23:00:23.176235: info: Setting virtual memory limit to: 16558.52 MB
+2026-12-17T23:00:23.195525: error: Couldn't set fallback Sentry user: Failed opening/closing file: /sys/firmware/devicetree/base/serial-number: Input/output error
+2026-12-17T23:00:23.195594: info: -------------- System Info --------------
+2026-12-17T23:00:23.195604: info: Version: 2.1.6
+2026-12-17T23:00:23.195610: info: Branch: move/release-v2.1.6
+2026-12-17T23:00:23.195617: info: Commit Date: 2026-12-14
+2026-12-17T23:00:23.195623: info: Ableton OS: AbletonOS v4.3
+2026-12-17T23:00:23.195651: info: SSH key installed
+2026-12-17T23:00:23.195657: info: -----------------------------------------
+2026-12-17T23:00:23.195719: info: Found Core Library 0.59
+2026-12-17T23:00:23.208067: info: Registering Connman Agent
+2026-12-17T23:00:23.209094: error: Couldn't get initial Wi-Fi powered state. D-Bus error: [org.freedesktop.DBus.Error.UnknownObject] Method "GetProperties" with signature "" on interface "net.connman.Technology" doesn't exist
+
+2026-12-17T23:00:23.210715: error: Couldn't get host name: [org.freedesktop.DBus.Error.Spawn.PermissionsInvalid] The permission of the setuid helper is not correct
+2026-12-17T23:00:23.220890: info: Start reading software update state
+2026-12-17T23:00:23.265369: info: No Ableton Cloud refresh token found
+2026-12-17T23:00:23.265485: info: Cloud Base URL changed. Marking all Songs for resyncing.
+2026-12-17T23:00:23.265623: info: Installing audio tracks demo songs
+2026-12-17T23:00:23.265639: info: Installing demo song "Alice Ivy.abl"
+2026-12-17T23:00:23.265657: info: Importing song Alice Ivy (79e4c503-0c93-4163-a7a6-cf87a248f629) at index 1
+2026-12-17T23:00:23.265868: info: Installing demo song "Heavy Mellow.abl"
+2026-12-17T23:00:23.265977: info: Importing song Heavy Mellow (5fb8820c-d432-4663-9a44-962830d1a66f) at index 2
+2026-12-17T23:00:23.266192: info: Installing demo song "Jose Castillo.abl"
+2026-12-17T23:00:23.266303: info: Importing song Jose Castillo (f8220bbb-41e3-4669-a83f-209e662d0de2) at index 3
+2026-12-17T23:00:23.266814: info: Loading initial song
+2026-12-17T23:00:23.266858: info: No song found at "/data/UserData/UserLibrary/Sets/8cd7e34c-e88b-46a6-9753-aa7918d53c0c/Set 1/Song.abl"
+2026-12-17T23:00:23.266872: info: About to load default song
+2026-12-17T23:00:23.275154: info: Memory Usage: 249.79 MB (249786368 bytes)
+2026-12-17T23:00:23.319233: info: Registering Browser D-Bus service
+2026-12-17T23:00:23.319345: info: Registering Performance Recording D-Bus service
+2026-12-17T23:00:23.319362: info: Registering Screen Reader D-Bus service
+2026-12-17T23:00:23.319376: info: Registering SSH Keys D-Bus service
+2026-12-17T23:00:23.319387: info: Registering Song Renderer D-Bus service
+2026-12-17T23:00:23.319434: info: Registering Settings D-Bus service
+2026-12-17T23:00:23.319456: info: Registering Web Service Authentication D-Bus service
+2026-12-17T23:00:23.319469: info: Registering Cloud Authentication D-Bus service
+2026-12-17T23:00:23.338681: error: Unable to register successful system startup: [org.freedesktop.DBus.Error.Spawn.PermissionsInvalid] The permission of the setuid helper is not correct
+2026-12-17T23:00:23.346543: info: Memory Usage: 443.19 MB (443187200 bytes)
+2026-12-17T23:00:23.346604: info: Audio file cache size: 6.00 MB
+2026-12-17T23:00:23.346616: info: Wavetable sprite cache size: 22.62 KB
+2026-12-17T23:00:23.347870: info: PowerState{
+ isPsuConnected: false,
+ chargingState: fullyCharged,
+ batteryCharge: 100,
+ lowPowerAlarm: false,
+ shortPressed: false,
+ xmosInShutdown: false
+}
+2026-12-17T23:00:23.820271: info: Avahi server state change reported: org.freedesktop.Avahi.Success
+2026-12-17T23:01:03.069432: info: Wi-Fi is now connected
+[sentry] DEBUG crash-safe logs flush
+[sentry] DEBUG crash-safe logs flush complete
+[sentry] DEBUG crash-safe metrics flush
+[sentry] DEBUG crash-safe metrics flush complete
+[111:111:20261217,230103.083844:ERROR elf_dynamic_array_reader.h:64] tag not found
+[111:111:20261217,230103.084001:ERROR elf_dynamic_array_reader.h:64] tag not found
+[111:111:20261217,230103.084719:ERROR elf_dynamic_array_reader.h:64] tag not found
+[111:111:20261217,230103.085591:ERROR file_io_posix.cc:145] open /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq: No such file or directory (2)
+[111:111:20261217,230103.085614:ERROR file_io_posix.cc:145] open /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq: No such file or directory (2)

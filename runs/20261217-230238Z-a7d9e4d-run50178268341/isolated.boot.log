@@ -1,0 +1,9 @@
+[bench-boot] dbus started
+[bench-boot] connman + avahi started
+[bench-boot] swupdate IPC ready
+[bench-boot] web GUI started
+[bench-boot] starting MoveLauncher (XMOS handshake)
+[bench-boot] XMOS handshake completed
+[bench-boot] schwung-dsp-daemon started
+[bench-boot] starting Move.nocap (mode=isolated)
+[bench-boot] boot sequence complete
