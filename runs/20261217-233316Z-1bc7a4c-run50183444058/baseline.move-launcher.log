@@ -1,0 +1,27 @@
+2026-12-17T23:31:03.257528: error: Couldn't set fallback Sentry user: Failed opening/closing file: /sys/firmware/devicetree/base/serial-number: Input/output error
+TARGET SOURCE                                                      FSTYPE OPTIONS
+/data  /dev/nvme0n1p1[/var/lib/docker/volumes/move-data-vol/_data] ext4   rw,relatime,discard,journal_async_commit,nobarrier,errors=remount-ro,commit=30,data=writeback
+killall: MoveMessageDisplay: no process killed
+2026-12-17T23:31:03.346476: info: Starting MoveSentryRunProcessor
+2026-12-17T23:31:03.347230: info: Starting MoveFirmwareAutoUpdater
+2026-12-17T23:31:03.353879: error: Couldn't set fallback Sentry user: Failed opening/closing file: /sys/firmware/devicetree/base/serial-number: Input/output error
+2026-12-17T23:31:03.354352: error: Couldn't set fallback Sentry user: Failed opening/closing file: /sys/firmware/devicetree/base/serial-number: Input/output error
+2026-12-17T23:31:03.354653: info: XMOS Version: 127.127.16383
+2026-12-17T23:31:03.354670: info: PMC Version: 1.13
+2026-12-17T23:31:03.354677: info: MHC Version: 255.255
+2026-12-17T23:31:03.354683: info: Imagery Version: 255.255
+2026-12-17T23:31:03.354692: info: Serial Number: 0
+2026-12-17T23:31:03.354698: info: Board Revision: 0
+2026-12-17T23:31:03.354705: info: Looking for updates in "/opt/move/Firmware/default"
+2026-12-17T23:31:03.354918: info: Found PMC update in "/opt/move/Firmware/default/move_pmc_fw_1.13.pmc"
+2026-12-17T23:31:03.355678: info: Found XMOS update in "/opt/move/Firmware/default/move_xmos_fw_1.0.80.upgrade"
+2026-12-17T23:31:03.355998: info: Found Imagery update in "/opt/move/Firmware/default/move_imagery_1.0.bin"
+2026-12-17T23:31:03.357408: info: Found MHC update in "/opt/move/Firmware/default/move_mhc_fw_1.6.mhc"
+2026-12-17T23:31:03.357427: info: All firmware is up-to-date
+2026-12-17T23:31:03.358254: info: MoveFirmwareAutoUpdater quit with code 0
+2026-12-17T23:31:03.358305: info: Starting MoveControlModeHandler
+2026-12-17T23:31:03.364906: error: Couldn't set fallback Sentry user: Failed opening/closing file: /sys/firmware/devicetree/base/serial-number: Input/output error
+2026-12-17T23:31:03.365024: info: Start reading software update state
+2026-12-17T23:31:43.364487: info: Connection detected, processing old sentry runs
+SignalManager: Received signal 15
+SignalManager: Received term signal, exiting signal handler

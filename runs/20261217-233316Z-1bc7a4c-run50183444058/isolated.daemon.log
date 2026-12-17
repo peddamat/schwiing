@@ -1,0 +1,3 @@
+[schwung-daemon] supervisor ready on /schwung_bench_ipc
+[schwung-daemon] child pid=108 exited (status=0x8b), respawn #1
+[schwung-daemon] child pid=207 exited (status=0x8b), respawn #2
