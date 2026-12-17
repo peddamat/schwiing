@@ -22,6 +22,7 @@
 #define TORTURE_RELOAD_STORM (1u << 2)
 #define TORTURE_MUTEX_NOISE  (1u << 3)
 #define TORTURE_CRASH_PLUGIN (1u << 4)
+#define TORTURE_RECOVERY     (1u << 5)
 
 typedef struct {
     void *(*create_instance)(int slot_id, int slow_init_ms);

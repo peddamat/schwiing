@@ -91,7 +91,9 @@ run_mode() {
             /emulator/spi/tx-packets.bin /emulator/spi/rx-packets.bin \
             /emulator/spi/script.log /emulator/spi/ablspi0.0 2>/dev/null || true
 
-      # 5. Seed demo set & audible volume on fresh /data volume
+      # 5. Ensure /data/UserData is writable by ableton & seed demo set/volume
+      mkdir -p /data/UserData/settings /data/UserData/UserLibrary/Sets /data/UserData/Scratch
+      chown -R ableton /data/UserData 2>/dev/null || true
       if [ -f /data/UserData/settings/Settings.json ]; then
         sed -i "s/\"currentSongIndex\": -1/\"currentSongIndex\": 1/" /data/UserData/settings/Settings.json || true
         sed -i "s/\"globalVolume\": 0\.0/\"globalVolume\": 0.8/" /data/UserData/settings/Settings.json || true
@@ -230,7 +232,7 @@ run_mode() {
   echo "[${MODE}] Stage 5/5: Injecting Plugin SIGSEGV Fault..."
   docker exec "$CNAME" sh -c 'echo 16 > /tmp/schwung_torture_ctrl' || true
   sleep 1
-  docker exec "$CNAME" sh -c 'echo 2 > /tmp/schwung_torture_ctrl' || true
+  docker exec "$CNAME" sh -c 'echo 34 > /tmp/schwung_torture_ctrl' || true
   sleep 3
 
   local ALIVE="NO (CRASHED)"
@@ -305,6 +307,7 @@ stage_names = {
     14: "Stage 3: Hot-Swap + Mutex/TTS",
     10: "Stage 4: Noisy Neighbor",
     16: "Stage 5: SIGSEGV Fault",
+    34: "Stage 5b: Post-SIGSEGV Recovery",
 }
 print("\n## Per-Stage p99 / Max Latency Breakdown (us)\n")
 header = "| Stage | " + " | ".join(f"`{m}` p99 / max" for m in modes) + " |"

@@ -143,10 +143,13 @@ static void *noisy_bg_thread(void *arg) {
             nanosleep(&ts, NULL);
             g_tts_shared_val++;
             pthread_mutex_unlock(&g_tts_mutex);
+            /* Pause outside lock so RT thread gets realistic ~3.5 ms stalls instead of 10s starvation */
+            usleep(10000);
 #elif defined(BENCH_MODE_OPTIMIZED)
             struct timespec ts = {0, 3500000L};
             nanosleep(&ts, NULL);
             spsc_push(&g_tts_ring, 1);
+            usleep(10000);
 #endif
         } else {
             usleep(10000);
