@@ -18,13 +18,10 @@ typedef struct {
     void *inst;
 } slot_t;
 
-typedef struct {
-    int idx;
-    float out_lr[MOVE_SAMPLES];
-} d_worker_t;
-
 static _Atomic(slot_t *) g_slots[NUM_CHAIN_SLOTS];
-static d_worker_t g_workers[NUM_CHAIN_SLOTS];
+static float g_slot_out[NUM_CHAIN_SLOTS][MOVE_SAMPLES] __attribute__((aligned(16)));
+static int g_num_workers = 0;
+static _Atomic int g_next_slot = 0;
 static _Atomic uint32_t g_work_seq = 0;
 static _Atomic uint32_t g_work_done = 0;
 static _Atomic uint32_t g_work_flags = 0;
@@ -63,8 +60,20 @@ static void *loader_fn(void *arg) {
     return NULL;
 }
 
+static inline void run_claimed_slots(uint32_t flags) {
+    int idx;
+    while ((idx = atomic_fetch_add_explicit(&g_next_slot, 1, memory_order_relaxed)) < NUM_CHAIN_SLOTS) {
+        slot_t *s = atomic_load_explicit(&g_slots[idx], memory_order_acquire);
+        if (s && s->api && s->inst) {
+            s->api->process_block(s->inst, g_slot_out[idx], MOVE_FRAMES, flags);
+        } else {
+            memset(g_slot_out[idx], 0, sizeof(g_slot_out[idx]));
+        }
+    }
+}
+
 static void *worker_fn(void *arg) {
-    d_worker_t *w = (d_worker_t *)arg;
+    (void)arg;
     enable_aarch64_ftz();
     uint32_t seen = 0;
     while (1) {
@@ -74,10 +83,8 @@ static void *worker_fn(void *arg) {
         }
         seen = seq;
         uint32_t fl = atomic_load_explicit(&g_work_flags, memory_order_relaxed);
-        slot_t *s = atomic_load_explicit(&g_slots[w->idx], memory_order_acquire);
-        if (s && s->api && s->inst) s->api->process_block(s->inst, w->out_lr, MOVE_FRAMES, fl);
-        else memset(w->out_lr, 0, sizeof(w->out_lr));
-        if (atomic_fetch_add_explicit(&g_work_done, 1, memory_order_release) + 1 == (NUM_CHAIN_SLOTS - 1)) {
+        run_claimed_slots(fl);
+        if (atomic_fetch_add_explicit(&g_work_done, 1, memory_order_release) + 1 == (uint32_t)g_num_workers) {
             futex_wake_private(&g_work_done, 1);
         }
     }
@@ -86,6 +93,7 @@ static void *worker_fn(void *arg) {
 
 static void run_dsp_child(shm_ipc_t *ipc) {
     enable_aarch64_ftz();
+    atomic_store(&g_next_slot, 0);
     atomic_store(&g_work_seq, 0);
     atomic_store(&g_work_done, 0);
     atomic_store(&g_work_flags, 0);
@@ -93,13 +101,16 @@ static void run_dsp_child(shm_ipc_t *ipc) {
 
     for (int i = 0; i < NUM_CHAIN_SLOTS; i++) {
         atomic_store(&g_slots[i], load_slot(i, 0));
-        g_workers[i].idx = i;
-        if (i > 0) {
-            pthread_t t;
-            pthread_create(&t, NULL, worker_fn, &g_workers[i]);
-            pthread_detach(t);
-        }
     }
+
+    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+    g_num_workers = (ncpu >= 4) ? 2 : (ncpu >= 2 ? 1 : 0);
+    for (int i = 0; i < g_num_workers; i++) {
+        pthread_t t;
+        pthread_create(&t, NULL, worker_fn, NULL);
+        pthread_detach(t);
+    }
+
     pthread_t lt;
     pthread_create(&lt, NULL, loader_fn, NULL);
     pthread_detach(lt);
@@ -120,29 +131,27 @@ static void run_dsp_child(shm_ipc_t *ipc) {
         }
 
         atomic_store_explicit(&g_work_flags, flags, memory_order_relaxed);
-        atomic_store_explicit(&g_work_done, 0, memory_order_relaxed);
-        atomic_fetch_add_explicit(&g_work_seq, 1, memory_order_release);
-        futex_wake_private(&g_work_seq, NUM_CHAIN_SLOTS - 1);
-
-        slot_t *s0 = atomic_load_explicit(&g_slots[0], memory_order_acquire);
-        if (s0 && s0->api && s0->inst) {
-            s0->api->process_block(s0->inst, g_workers[0].out_lr, MOVE_FRAMES, flags);
-        } else {
-            memset(g_workers[0].out_lr, 0, sizeof(g_workers[0].out_lr));
+        atomic_store_explicit(&g_next_slot, 0, memory_order_relaxed);
+        if (g_num_workers > 0) {
+            atomic_store_explicit(&g_work_done, 0, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_work_seq, 1, memory_order_release);
+            futex_wake_private(&g_work_seq, g_num_workers);
         }
-
-        uint32_t done;
-        int spins = 0;
-        while ((done = atomic_load_explicit(&g_work_done, memory_order_acquire)) < (NUM_CHAIN_SLOTS - 1)) {
-            if (++spins < 200) {
-                __asm__ __volatile__("yield");
-            } else {
-                futex_wait_private(&g_work_done, done, NULL);
+        run_claimed_slots(flags);
+        if (g_num_workers > 0) {
+            uint32_t done;
+            int spins = 0;
+            while ((done = atomic_load_explicit(&g_work_done, memory_order_acquire)) < (uint32_t)g_num_workers) {
+                if (++spins < 200) {
+                    __asm__ __volatile__("yield");
+                } else {
+                    futex_wait_private(&g_work_done, done, NULL);
+                }
             }
         }
         for (int i = 0; i < MOVE_SAMPLES; i++) {
-            float sum = g_workers[0].out_lr[i] + g_workers[1].out_lr[i]
-                      + g_workers[2].out_lr[i] + g_workers[3].out_lr[i];
+            float sum = g_slot_out[0][i] + g_slot_out[1][i]
+                      + g_slot_out[2][i] + g_slot_out[3][i];
             int32_t v = (int32_t)(sum * 16384.0f);
             ipc->out_pcm[i] = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
         }

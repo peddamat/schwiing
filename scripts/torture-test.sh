@@ -231,7 +231,7 @@ run_mode() {
 
   echo "[${MODE}] Stage 5/5: Injecting Plugin SIGSEGV Fault..."
   docker exec "$CNAME" sh -c 'echo 16 > /tmp/schwung_torture_ctrl' || true
-  sleep 1
+  sleep 0.2
   docker exec "$CNAME" sh -c 'echo 34 > /tmp/schwung_torture_ctrl' || true
   sleep 3
 

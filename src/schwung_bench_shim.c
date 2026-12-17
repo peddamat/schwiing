@@ -58,12 +58,10 @@ static _Atomic int g_reload_req = 0;
 static spsc_ring_t g_tts_ring;
 static const char *PLUGIN_SO = "/opt/bench/libtorture_optimized.so";
 
-/* 3-worker futex-backed parallel pool for Slots 1..3 (audio thread runs Slot 0) */
-typedef struct {
-    int slot_idx;
-    float out_lr[MOVE_SAMPLES];
-} worker_slot_t;
-static worker_slot_t g_workers[NUM_CHAIN_SLOTS];
+/* Topology-aware futex worker pool (2 workers on 4 vCPUs = 3 DSP threads on Cores 0-2) */
+static float g_slot_out[NUM_CHAIN_SLOTS][MOVE_SAMPLES] __attribute__((aligned(16)));
+static int g_num_workers = 0;
+static _Atomic int g_next_slot = 0;
 static _Atomic uint32_t g_work_seq = 0;
 static _Atomic uint32_t g_work_done = 0;
 static _Atomic uint32_t g_work_flags = 0;
@@ -175,9 +173,21 @@ static void *async_loader_thread(void *arg) {
     return NULL;
 }
 
-/* Parallel DSP worker for Slots 1..3 (sleeps on private futex between blocks) */
+static inline void run_claimed_slots(uint32_t flags) {
+    int idx;
+    while ((idx = atomic_fetch_add_explicit(&g_next_slot, 1, memory_order_relaxed)) < NUM_CHAIN_SLOTS) {
+        slot_handle_t *sh = atomic_load_explicit(&g_slots[idx], memory_order_acquire);
+        if (sh && sh->api && sh->inst) {
+            sh->api->process_block(sh->inst, g_slot_out[idx], MOVE_FRAMES, flags);
+        } else {
+            memset(g_slot_out[idx], 0, sizeof(g_slot_out[idx]));
+        }
+    }
+}
+
+/* Parallel DSP worker (sleeps on private futex between blocks; steals slots atomically) */
 static void *dsp_worker_fn(void *arg) {
-    worker_slot_t *w = (worker_slot_t *)arg;
+    (void)arg;
     enable_aarch64_ftz();
     uint32_t seen = 0;
     while (1) {
@@ -187,13 +197,8 @@ static void *dsp_worker_fn(void *arg) {
         }
         seen = seq;
         uint32_t fl = atomic_load_explicit(&g_work_flags, memory_order_relaxed);
-        slot_handle_t *sh = atomic_load_explicit(&g_slots[w->slot_idx], memory_order_acquire);
-        if (sh && sh->api && sh->inst) {
-            sh->api->process_block(sh->inst, w->out_lr, MOVE_FRAMES, fl);
-        } else {
-            memset(w->out_lr, 0, sizeof(w->out_lr));
-        }
-        if (atomic_fetch_add_explicit(&g_work_done, 1, memory_order_release) + 1 == (NUM_CHAIN_SLOTS - 1)) {
+        run_claimed_slots(fl);
+        if (atomic_fetch_add_explicit(&g_work_done, 1, memory_order_release) + 1 == (uint32_t)g_num_workers) {
             futex_wake_private(&g_work_done, 1);
         }
     }
@@ -226,12 +231,13 @@ static void init_bench_engine(void) {
     enable_aarch64_ftz();
     for (int i = 0; i < NUM_CHAIN_SLOTS; i++) {
         atomic_store(&g_slots[i], load_slot_sync(i, 0));
-        g_workers[i].slot_idx = i;
-        if (i > 0) {
-            pthread_t wt;
-            pthread_create(&wt, NULL, dsp_worker_fn, &g_workers[i]);
-            pthread_detach(wt);
-        }
+    }
+    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+    g_num_workers = (ncpu >= 4) ? 2 : (ncpu >= 2 ? 1 : 0);
+    for (int i = 0; i < g_num_workers; i++) {
+        pthread_t wt;
+        pthread_create(&wt, NULL, dsp_worker_fn, NULL);
+        pthread_detach(wt);
     }
     pthread_t ldr;
     pthread_create(&ldr, NULL, async_loader_thread, NULL);
@@ -305,32 +311,30 @@ static void run_pre_transfer_hook(void) {
     uint32_t msg;
     while (spsc_pop(&g_tts_ring, &msg)) { (void)msg; }
 
-    /* Kick Slots 1..3 on parallel worker threads while RT thread runs Slot 0 */
+    /* Dispatch Slots 0..3 across RT thread + worker pool via atomic work-stealing */
     atomic_store_explicit(&g_work_flags, flags, memory_order_relaxed);
-    atomic_store_explicit(&g_work_done, 0, memory_order_relaxed);
-    atomic_fetch_add_explicit(&g_work_seq, 1, memory_order_release);
-    futex_wake_private(&g_work_seq, NUM_CHAIN_SLOTS - 1);
-
-    slot_handle_t *s0 = atomic_load_explicit(&g_slots[0], memory_order_acquire);
-    if (s0 && s0->api && s0->inst) {
-        s0->api->process_block(s0->inst, g_workers[0].out_lr, MOVE_FRAMES, flags);
-    } else {
-        memset(g_workers[0].out_lr, 0, sizeof(g_workers[0].out_lr));
+    atomic_store_explicit(&g_next_slot, 0, memory_order_relaxed);
+    if (g_num_workers > 0) {
+        atomic_store_explicit(&g_work_done, 0, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_work_seq, 1, memory_order_release);
+        futex_wake_private(&g_work_seq, g_num_workers);
     }
-    /* Join workers: brief spin, then futex sleep if a worker is still running */
-    uint32_t done;
-    int spins = 0;
-    while ((done = atomic_load_explicit(&g_work_done, memory_order_acquire)) < (NUM_CHAIN_SLOTS - 1)) {
-        if (++spins < 200) {
-            __asm__ __volatile__("yield");
-        } else {
-            futex_wait_private(&g_work_done, done, NULL);
+    run_claimed_slots(flags);
+    if (g_num_workers > 0) {
+        uint32_t done;
+        int spins = 0;
+        while ((done = atomic_load_explicit(&g_work_done, memory_order_acquire)) < (uint32_t)g_num_workers) {
+            if (++spins < 200) {
+                __asm__ __volatile__("yield");
+            } else {
+                futex_wait_private(&g_work_done, done, NULL);
+            }
         }
     }
     float mix[MOVE_SAMPLES];
     for (int s = 0; s < MOVE_SAMPLES; s++) {
-        mix[s] = g_workers[0].out_lr[s] + g_workers[1].out_lr[s]
-               + g_workers[2].out_lr[s] + g_workers[3].out_lr[s];
+        mix[s] = g_slot_out[0][s] + g_slot_out[1][s]
+               + g_slot_out[2][s] + g_slot_out[3][s];
     }
     mix_float_to_i16(audio_out, mix);
 
