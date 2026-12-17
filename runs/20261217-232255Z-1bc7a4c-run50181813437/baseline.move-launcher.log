@@ -1,0 +1,27 @@
+2026-12-17T23:20:42.719198: error: Couldn't set fallback Sentry user: Failed opening/closing file: /sys/firmware/devicetree/base/serial-number: Input/output error
+TARGET SOURCE                                                 FSTYPE OPTIONS
+/data  /dev/sda1[/var/lib/docker/volumes/move-data-vol/_data] ext4   rw,relatime,discard,journal_async_commit,nobarrier,errors=remount-ro,commit=30,data=writeback
+killall: MoveMessageDisplay: no process killed
+2026-12-17T23:20:42.823704: info: Starting MoveSentryRunProcessor
+2026-12-17T23:20:42.824685: info: Starting MoveFirmwareAutoUpdater
+2026-12-17T23:20:42.834961: error: Couldn't set fallback Sentry user: Failed opening/closing file: /sys/firmware/devicetree/base/serial-number: Input/output error
+2026-12-17T23:20:42.835390: error: Couldn't set fallback Sentry user: Failed opening/closing file: /sys/firmware/devicetree/base/serial-number: Input/output error
+2026-12-17T23:20:42.835973: info: XMOS Version: 127.127.16383
+2026-12-17T23:20:42.836026: info: PMC Version: 1.13
+2026-12-17T23:20:42.836040: info: MHC Version: 255.255
+2026-12-17T23:20:42.836051: info: Imagery Version: 255.255
+2026-12-17T23:20:42.836067: info: Serial Number: 0
+2026-12-17T23:20:42.836074: info: Board Revision: 0
+2026-12-17T23:20:42.836085: info: Looking for updates in "/opt/move/Firmware/default"
+2026-12-17T23:20:42.836313: info: Found PMC update in "/opt/move/Firmware/default/move_pmc_fw_1.13.pmc"
+2026-12-17T23:20:42.837032: info: Found XMOS update in "/opt/move/Firmware/default/move_xmos_fw_1.0.80.upgrade"
+2026-12-17T23:20:42.837355: info: Found Imagery update in "/opt/move/Firmware/default/move_imagery_1.0.bin"
+2026-12-17T23:20:42.838671: info: Found MHC update in "/opt/move/Firmware/default/move_mhc_fw_1.6.mhc"
+2026-12-17T23:20:42.838722: info: All firmware is up-to-date
+2026-12-17T23:20:42.842627: info: MoveFirmwareAutoUpdater quit with code 0
+2026-12-17T23:20:42.842714: info: Starting MoveControlModeHandler
+2026-12-17T23:20:42.851356: error: Couldn't set fallback Sentry user: Failed opening/closing file: /sys/firmware/devicetree/base/serial-number: Input/output error
+2026-12-17T23:20:42.851564: info: Start reading software update state
+2026-12-17T23:21:21.647957: info: Connection detected, processing old sentry runs
+SignalManager: Received signal 15
+SignalManager: Received term signal, exiting signal handler
